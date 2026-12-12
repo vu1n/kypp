@@ -39,9 +39,9 @@ const HANDLE = /^[0-9a-f]{8,32}$/;
 // The columns a Claim carries; metadata and file_tried_at stay in the table for the passes that need them.
 const CLAIM_COLUMNS = ["id", "type", "subject", "content", "scope", "project", "origin", "session", "agent", "user",
   "status", "authority", "confidence", "source_ids", "code_refs", "verify", "created_at", "updated_at"];
-// How the writer knew the claim lives in metadata; reads lift it out so a hydrated Claim carries it.
+// How the writer knew the claim, and how it reached them, live in metadata; reads lift them out so a hydrated Claim carries them.
 const claimColumns = (t?: string) => [...CLAIM_COLUMNS.map((c) => (t ? `${t}.${c}` : c)),
-  `json_extract(${t ? `${t}.` : ""}metadata, '$.evidence') AS evidence`].join(", ");
+  `json_extract(${t ? `${t}.` : ""}metadata, '$.evidence') AS evidence`, `json_extract(${t ? `${t}.` : ""}metadata, '$.learned') AS learned`].join(", ");
 
 // A claim's key is a feature ref; a file path is a hint, and line numbers are not stored.
 function pointerRow(claimId: string, entryRef: string, path: string, symbol: string, kind: string,
@@ -631,12 +631,12 @@ export class D1Store {
 
   // The user's own way of working, written by their other sessions and not yet accepted. A process
   // lesson is learned once per repo at most, so waiting for a second session would hide it for long.
-  // A room's own lane works the same way (`scope` = "room").
+  // A room's own lane works the same way (`scope` = "room"). What the person said themselves comes first.
   async recentUserCandidates(user: string, session: string | null, limit: number, scope: "user" | "room" = "user"): Promise<Claim[]> {
     const [screen, sparams] = this.screen("memory_claims", session);
     const { results } = await this.db.prepare(
       `SELECT ${claimColumns()} FROM memory_claims WHERE status = 'candidate' AND scope = ? AND user = ? AND session IS NOT ?`
-      + screen + ` AND NOT ${DISPUTED("memory_claims")} ORDER BY created_at DESC LIMIT ?`,
+      + screen + ` AND NOT ${DISPUTED("memory_claims")} ORDER BY json_extract(metadata, '$.learned') IS NOT 'told', created_at DESC LIMIT ?`,
     ).bind(scope, user, session, ...sparams, limit).all();
     return results.map(hydrate);
   }
