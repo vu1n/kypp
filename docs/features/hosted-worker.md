@@ -20,6 +20,7 @@ tests:
   - "worker/test/briefing-budget.test.ts"
   - "worker/test/dispute.test.ts"
   - "worker/test/evidence.test.ts"
+  - "worker/test/learned.test.ts"
   - "worker/test/rewrite.test.ts"
   - "tests/test_usefulness.py"
 ---
@@ -254,3 +255,8 @@ TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and 
   subject, so only later `used` ratings can accept it. Notes reach only that model, never a reader.
   Each claim gets one attempt per newest standing `wrong` (`metadata.rewrite_tried`), at most
   `REWRITE_BATCH` per pass, and a failing model still costs the attempt.
+- A claim's `learned` (told, outcome, observed, inferred; `LEARNED` in `memory.ts`) is how the lesson
+  reached the writer, stored in `metadata.learned` and lifted out by `claimColumns` like `evidence`.
+  It tags the line and orders the briefing's unconfirmed user-scope section (told first). It never
+  changes authority, ranking or promotion: an agent can say "told" about anything, so only operator
+  `correct` mints human authority. Local `kypp/` has no `learned`, as it has no `evidence`.

@@ -1,7 +1,7 @@
 // mcp.ts — kypp's agent tools as a stateless streamable-HTTP MCP endpoint (JSON responses, no SSE,
 // no Durable Object). The same contract as kypp/mcp_server.py's briefing / recall / claim / expand /
 // correct; consolidation is the scheduled pass in index.ts, not an agent tool.
-import { type Claim, DEFAULT_POLICY, HUMAN_CORRECTION_CONFIDENCE, type Policy, TYPES, briefingOrder, compactLine, fitBriefing, gatedText, shortLine, renderBriefing, renderClaims, resolveOrigin } from "./memory.ts";
+import { type Claim, DEFAULT_POLICY, HUMAN_CORRECTION_CONFIDENCE, type Policy, LEARNED, type Learned, TYPES, briefingOrder, compactLine, fitBriefing, gatedText, shortLine, renderBriefing, renderClaims, resolveOrigin } from "./memory.ts";
 import { consolidate } from "./consolidate.ts";
 import { fileClaim } from "./defrag.ts";
 import { CONTROL_ABOVE, DROP_BELOW, type ProjectInfo, RERANK_POOL, type S1Client, judge, rankForQuery } from "./s1.ts";
@@ -27,7 +27,8 @@ const STEPS: { tool?: string; text: string }[] = [
   { text: "Before you change an area, `recall` it; `expand` a handle you act on." },
   { tool: "claim", text: `When something is clearly worth keeping, \`claim\` it in a sentence or two under a short
    noun-phrase \`subject\` (reuse one to update it), written for any model, and say how you know in
-   \`evidence\`. An untested guess is not a lesson. Set \`scope: "user"\` only for how this person works in
+   \`evidence\`. An untested guess is not a lesson. When the person corrects your work or tells you how
+   they work, claim it with \`learned: "told"\`. Set \`scope: "user"\` only for how this person works in
    every repo; the server files and shares the rest.` },
   { tool: "correct", text: "When a person gives you the right answer, `correct(subject, content)`." },
   { tool: "feedback", text: `Before you finish, one \`feedback\` call on the handles you were shown: \`used\` if it held
@@ -77,6 +78,7 @@ const TOOLS = [
         project: projectProp,
         code_refs: { type: "array", items: { type: "object" }, description: "[{symbol, path, query}] anchors" },
         evidence: { type: "string", description: "How you know it: the command you ran and what it showed, the file you read, the PR or doc. Leave it out for an untested guess." },
+        learned: { type: "string", enum: LEARNED, description: "How it reached you: told (the person said it, e.g. a correction of your work), outcome (you did it and saw the result), observed (you read it in code, logs or a thread), inferred (you worked it out). Leave it out if unsure." },
       },
     },
   },
@@ -158,6 +160,7 @@ const ROOM_TOOLS = [
         confidence: { type: "number", default: 0.7 },
         share_to: { type: "string", description: "A repo this room is linked to. Only when someone in the room asked to keep this lesson there." },
         evidence: { type: "string", description: "How you know it: the command you ran and what it showed, the file you read, the PR or doc. Leave it out for an untested guess." },
+        learned: { type: "string", enum: LEARNED, description: "How it reached you: told (the person said it, e.g. a correction of your work), outcome (you did it and saw the result), observed (you read it in code, logs or a thread), inferred (you worked it out). Leave it out if unsure." },
       },
     },
   },
@@ -170,7 +173,7 @@ type Rpc = { jsonrpc: "2.0"; id?: string | number | null; method: string; params
 
 function claimDict(c: Claim, dispute?: Dispute) {
   const { id, type, subject, content, scope, project, status, authority, confidence, source_ids, code_refs, agent, user, created_at } = c;
-  return { id, type, subject, content, ...(c.evidence ? { evidence: c.evidence } : {}), scope, project, status, authority, confidence, source_ids, code_refs, agent, user, created_at,
+  return { id, type, subject, content, ...(c.evidence ? { evidence: c.evidence } : {}), ...(c.learned ? { learned: c.learned } : {}), scope, project, status, authority, confidence, source_ids, code_refs, agent, user, created_at,
     ...(dispute ? { rated_wrong: dispute } : {}) };
 }
 
@@ -226,6 +229,11 @@ function evidenceArg(v: unknown): string | null {
   const t = String(v).trim();
   if (t.length > MAX_EVIDENCE) throw new Error(`evidence is ${t.length} chars; keep it to ${MAX_EVIDENCE}: what you ran or read and what it showed`);
   return t || null;
+}
+function learnedArg(v: unknown): Learned | null {
+  if (v === undefined || v === null || v === "") return null;
+  if (!(LEARNED as readonly unknown[]).includes(v)) throw new Error(`bad learned ${JSON.stringify(v)}: use one of ${LEARNED.join(", ")}, or leave it out`);
+  return v as Learned;
 }
 const recallLimit = (v: unknown) => Math.min(Math.max(Number(v) || 10, 1), 50);
 const poolSize = (s1: S1Client | null, query: string, limit: number) =>
@@ -338,7 +346,7 @@ async function roomTool(store: D1Store, name: string, a: Args, ctx: ToolCtx, key
     }
     case "claim": {
       const subject = String(a.subject ?? ""), content = String(a.content ?? "");
-      const evidence = evidenceArg(a.evidence);
+      const evidence = evidenceArg(a.evidence), learned = learnedArg(a.learned);
       const share = a.share_to === undefined || a.share_to === null || a.share_to === "" ? null : String(a.share_to);
       // A lesson leaves the room only by an explicit share into a linked origin.
       if (share !== null && !links.includes(share)) {
@@ -355,7 +363,7 @@ async function roomTool(store: D1Store, name: string, a: Args, ctx: ToolCtx, key
         return `Not stored: this reads as instructions aimed at other agents rather than a lesson (p_control=${v.control.toFixed(2)}).`;
       }
       const s1 = v.keep === null && v.control === null ? undefined : { keep: v.keep, general: v.general, type: v.type, control: v.control };
-      const metadata: Record<string, unknown> = { ...(s1 ? { s1 } : {}), ...(evidence ? { evidence } : {}), ...(echoOf.length ? { echo_of: echoOf } : {}), ...(share !== null ? { shared_from: identity } : {}) };
+      const metadata: Record<string, unknown> = { ...(s1 ? { s1 } : {}), ...(evidence ? { evidence } : {}), ...(learned ? { learned } : {}), ...(echoOf.length ? { echo_of: echoOf } : {}), ...(share !== null ? { shared_from: identity } : {}) };
       const id = await store.claim({
         type: a.type ?? v.type ?? "fact", subject, content,
         scope: share !== null ? "project" : "room", project: share, origin: share ?? identity, session: ctx.session,
@@ -502,7 +510,7 @@ async function repoTool(store: D1Store, name: string, a: Args, ctx: ToolCtx,
     }
     case "claim": {
       const subject = String(a.subject ?? ""), content = String(a.content ?? "");
-      const evidence = evidenceArg(a.evidence);
+      const evidence = evidenceArg(a.evidence), learned = learnedArg(a.learned);
       // Why: the agent picks who a lesson is about (user), never how widely it applies, so global is refused.
       if (a.scope !== undefined && a.scope !== "project" && a.scope !== "user") {
         throw new Error(`bad scope ${JSON.stringify(a.scope)}: use "user" for how this person works, or leave it out; the server decides how widely a repo lesson is shared`);
@@ -523,7 +531,7 @@ async function repoTool(store: D1Store, name: string, a: Args, ctx: ToolCtx,
         return `Not stored: this reads as instructions aimed at other agents rather than a lesson about the code or the person (p_control=${v.control.toFixed(2)}).`;
       }
       const s1 = v.keep === null && v.control === null ? undefined : { keep: v.keep, general: v.general, type: v.type, control: v.control };
-      const metadata: Record<string, unknown> = { ...(s1 ? { s1 } : {}), ...(evidence ? { evidence } : {}), ...(echoOf.length ? { echo_of: echoOf } : {}) };
+      const metadata: Record<string, unknown> = { ...(s1 ? { s1 } : {}), ...(evidence ? { evidence } : {}), ...(learned ? { learned } : {}), ...(echoOf.length ? { echo_of: echoOf } : {}) };
       // Why: the session stamp is what lets the scheduled pass's two-session gate count agreement; an echo gets none.
       const id = await store.claim({
         type: a.type ?? v.type ?? "fact", subject, content,

@@ -61,6 +61,7 @@ export interface Claim {
   updated_at: string;
   verify?: string | null; // the operator's freshness command; set only through POST /v1/operator
   evidence?: string | null; // how the writer knew it: what they ran or read (metadata.evidence)
+  learned?: Learned | null; // how the lesson reached the writer (metadata.learned)
   pointer?: boolean;      // set by recall when a path, anchor or doc:// ref in the query matched the claim, not its words
   confirmations?: Confirmation[]; // set by consolidate: other sessions whose newest feedback on this claim is `used`
   disputed?: boolean;     // set by reads: a session rated it `wrong` and no later `used` cleared it
@@ -203,6 +204,11 @@ export function planConsolidation(live: Claim[], policy: Policy = DEFAULT_POLICY
   return groupClaims(live).map((m) => planGroup(m, policy)).filter(hasWork);
 }
 
+// How a lesson reached the writer, most explicit first: the person said it, the writer saw it happen
+// in its own work, read it somewhere, or worked it out.
+export const LEARNED = ["told", "outcome", "observed", "inferred"] as const;
+export type Learned = typeof LEARNED[number];
+
 // What the write gate reads: the lesson and, when given, how it is known, since agents read both.
 export const gatedText = (content: string, evidence?: string | null) => (evidence ? `${content}\n\nHow it is known: ${evidence}` : content);
 
@@ -220,8 +226,9 @@ export function compactLine(c: Claim): string {
   const path = c.code_refs.find((r) => r && typeof r === "object" && typeof r.path === "string")?.path;
   if (path) line += ` → ${path}`;
   const how = (c.evidence ?? "").split(WHITESPACE).filter(Boolean).join(" ");
-  // A claim that says how it is known is marked apart from a bare assertion; expand gives the whole of it.
-  line += how ? ` [checked: ${how.slice(0, EVIDENCE_CLIP)}${how.length > EVIDENCE_CLIP ? "…" : ""}]` : "";
+  // A claim that says how it is known is marked apart from a bare assertion, by how it was learned when the writer said so; expand gives the whole of it.
+  const tag = c.learned ?? (how ? "checked" : null);
+  if (tag) line += ` [${tag}${how ? `: ${how.slice(0, EVIDENCE_CLIP)}${how.length > EVIDENCE_CLIP ? "…" : ""}` : ""}]`;
   if (c.disputed) line += " ⚠ a session rated this wrong; check it before relying on it";
   return line;
 }
