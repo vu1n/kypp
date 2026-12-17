@@ -1,6 +1,6 @@
 // index.ts — kypp's hosted store: one Worker that is both the OAuth authorization server and the MCP
 // resource at /mcp, over D1. Sign-in is a single owner passphrase (KYPP_OWNER_SECRET); headless
-// clients can present a named static token from KYPP_API_TOKENS instead.
+// clients can present a named static token, listed by its digest in KYPP_API_TOKEN_DIGESTS, instead.
 import { AuthorizationError, ExternalTokenError, OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { type Caller, handleMcp } from "./mcp.ts";
 import { defrag } from "./defrag.ts";
@@ -14,7 +14,7 @@ import { SYSTEM_ONE_PATH, handleSystemOne } from "./systemone.ts";
 import { OPERATOR_PATH, handleOperator } from "./operator.ts";
 import { sameSecret } from "./secret.ts";
 import { ROOMS_PATH, digest, handleRooms, roomCaller } from "./rooms.ts";
-import { type ApiToken, apiTokens, tokenPins } from "./tokens.ts";
+import { type ApiToken, tokenDigests, tokenPins } from "./tokens.ts";
 import { PAIRS_PATH, PAIR_PATH, type PairingDeps, handlePair, handlePairs, pairedGrant } from "./pairing.ts";
 import { escape, htmlResponse, icon, passphrase, render } from "./page.ts";
 
@@ -25,9 +25,9 @@ export interface Env extends S1Env, KeycardEnv, RewriteEnv {
   KYPP_PUBLIC_URL?: string; // e.g. https://kypp.<account>.workers.dev; unset = the origin the request came in on
   KYPP_OWNER_SECRET: string;
   CONSENT_SECRET: string;
-  KYPP_API_TOKENS?: string;
-  KYPP_ROOM_ISSUERS?: string; // "huddles,...": KYPP_API_TOKENS names that may register chat rooms; unset refuses all
-  KYPP_S1_TOKENS?: string; // "name:token,..." for /v1/systemone only; never accepted on /mcp
+  KYPP_API_TOKEN_DIGESTS?: string; // "name:<sha256 hex>,...": static tokens, by digest (tokens.ts)
+  KYPP_ROOM_ISSUERS?: string; // "huddles,...": KYPP_API_TOKEN_DIGESTS names that may register chat rooms; unset refuses all
+  KYPP_S1_TOKEN_DIGESTS?: string; // "name:<sha256 hex>,..." for /v1/systemone only; never accepted on /mcp
   KYPP_OPERATOR_TOKEN?: string; // the operator's kypp CLI on /v1/operator only; unset = that route is 404
   KYPP_OIDC_OWNERS?: string; // "owner,owner": GitHub owners whose Actions OIDC tokens may call /v1/systemone; unset refuses OIDC
   KYPP_RECUR_GAP_MINUTES?: string;  // default 60: how far apart the supporting sessions must be
@@ -125,11 +125,10 @@ async function authorize(request: Request, env: Env, base: string): Promise<Resp
   }
 }
 
-// The static token presented as `token`, or null.
+// The static token presented as `token`, or null. The list holds digests, so a lookup by the
+// presented token's digest reveals nothing a timing attack could use.
 async function apiToken(token: string, list: string | undefined): Promise<ApiToken | null> {
-  const tokens = [...apiTokens(list)];
-  const same = await Promise.all(tokens.map(([secret]) => sameSecret(token, secret)));
-  return tokens[same.indexOf(true)]?.[1] ?? null;
+  return tokenDigests(list).get(await digest(token)) ?? null;
 }
 async function tokenName(token: string, list: string | undefined): Promise<string | null> {
   return (await apiToken(token, list))?.name ?? null;
@@ -140,14 +139,14 @@ const BEARER = /^Bearer\s+(.+)$/i;
 const TRAILING_SLASHES = /\/+$/;
 
 // Only an issuer grant registers rooms (an operator-configured name, or a paired issuer token); a room token never can.
-// The caller's issuer name: its paired grant, or its KYPP_API_TOKENS name when that is listed in
+// The caller's issuer name: its paired grant, or its KYPP_API_TOKEN_DIGESTS name when that is listed in
 // KYPP_ROOM_ISSUERS. Only a configured issuer may link rooms to repos.
 async function roomIssuer(request: Request, env: Env): Promise<{ name: string; grant?: string; credential?: string; projects?: string[] } | null> {
   const token = request.headers.get("Authorization")?.match(BEARER)?.[1];
   if (!token) return null;
   const paired = await pairedGrant(env.DB, token);
   if (paired) return paired;
-  const [t, credential, issuers] = await Promise.all([apiToken(token, env.KYPP_API_TOKENS), digest(token), configuredIssuers(env)]);
+  const [t, credential, issuers] = await Promise.all([apiToken(token, env.KYPP_API_TOKEN_DIGESTS), digest(token), configuredIssuers(env)]);
   // Why: registering a room writes; a read-only token never registers or links one.
   return t && !t.readOnly && issuers.get(t.name)?.has(credential) ? { name: t.name, credential, ...(t.projects ? { projects: t.projects } : {}) } : null;
 }
@@ -156,10 +155,10 @@ async function roomIssuer(request: Request, env: Env): Promise<{ name: string; g
 // one pauses their rooms; a seat stops working once the secret that made it is gone.
 const configuredIssuers = async (env: Env) => {
   const listed = new Set(owners(env.KYPP_ROOM_ISSUERS));
-  const issued = [...apiTokens(env.KYPP_API_TOKENS)].filter(([, { name }]) => listed.has(name));
-  const digests = await Promise.all(issued.map(([secret]) => digest(secret)));
   const issuers = new Map<string, Set<string>>();
-  issued.forEach(([, { name }], i) => issuers.set(name, (issuers.get(name) ?? new Set()).add(digests[i])));
+  for (const [credential, { name }] of tokenDigests(env.KYPP_API_TOKEN_DIGESTS)) {
+    if (listed.has(name)) issuers.set(name, (issuers.get(name) ?? new Set()).add(credential));
+  }
   return issuers;
 };
 
@@ -181,13 +180,13 @@ export function publicBase(env: Pick<Env, "KYPP_PUBLIC_URL">, url: URL): string 
 }
 
 // /v1/systemone callers: a GitHub Actions OIDC token for <base> from a listed owner, or
-// a KYPP_S1_TOKENS token for callers outside Actions. Returns a label for logs, never the token.
+// a KYPP_S1_TOKEN_DIGESTS token for callers outside Actions. Returns a label for logs, never the token.
 async function systemOneCaller(token: string, env: Env, base: string): Promise<string | null> {
   if (looksLikeJwt(token)) {
     const c = await oidc.verify(token, { audience: base, owners: owners(env.KYPP_OIDC_OWNERS) });
     if (c) return `oidc ${c.repository} ${c.workflow}`;
   }
-  const name = await tokenName(token, env.KYPP_S1_TOKENS);
+  const name = await tokenName(token, env.KYPP_S1_TOKEN_DIGESTS);
   return name ? `token ${name}` : null;
 }
 
@@ -220,7 +219,7 @@ function oauthProvider(base: string): OAuthProvider<Env> {
       // A static token wins over a room seat; the seat lookup only overlaps the token compare.
       const seat = token.startsWith("kypr_") ? configuredIssuers(env).then((issuers) => roomCaller(env.DB, token, issuers)) : null;
       seat?.catch(() => {}); // a matched static token must not fail on the seat lookup
-      const t = await apiToken(token, env.KYPP_API_TOKENS);
+      const t = await apiToken(token, env.KYPP_API_TOKEN_DIGESTS);
       if (t) return { props: { user: t.name, agent: t.name, ...(t.projects ? { projects: t.projects } : {}), ...(t.readOnly ? { readOnly: true } : {}) } satisfies Caller, audience: `${base}/mcp` };
       // A Keycard zone's JWT (KEYCARD_ISSUER), bound to this resource; kypp's own grants never look like one.
       const keycard = looksLikeJwt(token) ? await keycardCaller(token, env, `${base}/mcp`) : null;
@@ -245,10 +244,10 @@ export default {
     if (request.method === "POST" && path === PAIR_PATH
       && !(await allowAttempt(request, env, env.REGISTER_LIMIT, "pair"))) return tooMany();
     // TypeSafe-compatible System One for headless tools (brief triage in CI). GitHub Actions OIDC or
-    // its own tokens, never KYPP_API_TOKENS or OAuth, so a CI caller can reach the model but not memory.
+    // its own tokens, never KYPP_API_TOKEN_DIGESTS or OAuth, so a CI caller can reach the model but not memory.
     const base = publicBase(env, url);
     if (path === SYSTEM_ONE_PATH) return handleSystemOne(request, env.AI, (token) => systemOneCaller(token, env, base));
-    // The operator's CLI (KYPP_URL): its own secret, never OAuth or KYPP_API_TOKENS, and never on /mcp.
+    // The operator's CLI (KYPP_URL): its own secret, never OAuth or KYPP_API_TOKEN_DIGESTS, and never on /mcp.
     if (path === OPERATOR_PATH) return handleOperator(request, env.DB, env.KYPP_OPERATOR_TOKEN, { s1: s1Client(env), policy: policyFrom(env) });
     if (path === PAIR_PATH || path.startsWith(`${PAIR_PATH}/`)) return handlePair(request, env.DB, pairingDeps(request, env, base));
     if (path === PAIRS_PATH) return handlePairs(request, env.DB, pairingDeps(request, env, base));
@@ -262,6 +261,6 @@ export default {
   // The defrag pass: file unsorted claims, supersede duplicates and promote subjects that recur
   // across sessions. Groups that changed while it ran are skipped and picked up next hour.
   async scheduled(_event: ScheduledController, env: Env) {
-    await defrag(new D1Store(env.DB), policyFrom(env), s1Client(env), tokenPins(env.KYPP_API_TOKENS), rewriterFrom(env));
+    await defrag(new D1Store(env.DB), policyFrom(env), s1Client(env), tokenPins(env.KYPP_API_TOKEN_DIGESTS), rewriterFrom(env));
   },
 };

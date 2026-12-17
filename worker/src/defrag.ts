@@ -39,7 +39,7 @@ export async function judgeLate(store: D1Store, s1: S1Client | null): Promise<nu
 }
 
 // A claim a pinned static token wrote is filed only into a project inside its pin.
-// `pins` maps a pinned KYPP_API_TOKENS name to its projects. Such a token writes as user = agent = its
+// `pins` maps a pinned KYPP_API_TOKEN_DIGESTS name to its projects. Such a token writes as user = agent = its
 // name (an OAuth grant's agent is its client), so that pair marks its claims.
 const within = (projects: ProjectInfo[], c: Pick<Claim, "user" | "agent">, pins: Map<string, string[]>) => {
   const pin = c.user !== null && c.user === c.agent ? pins.get(c.user) : undefined;

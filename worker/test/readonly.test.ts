@@ -1,9 +1,9 @@
-// Read-only static tokens (KYPP_API_TOKENS "name!ro:token"): briefing, recall and expand work as for
+// Read-only static tokens (KYPP_API_TOKEN_DIGESTS "name!ro:<digest>"): briefing, recall and expand work as for
 // any token, and so does feedback (it rates reads, never memory); claim and correct are hidden from tools/list and refused on tools/call.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { type Caller, handleMcp } from "../src/mcp.ts";
-import { apiTokens } from "../src/tokens.ts";
+import { tokenDigests } from "../src/tokens.ts";
 import { memoryD1 } from "./d1.ts";
 
 const SECRET = "x".repeat(20);
@@ -22,10 +22,11 @@ const tool = async (db: D1Database, caller: Caller, name: string, args: Record<s
 const count = async (db: D1Database) => ((await db.prepare("SELECT COUNT(*) AS n FROM memory_claims").first()) as any).n;
 
 test("!ro marks a token read-only, with or without a pin; other tokens are unchanged", () => {
-  const m = apiTokens(`huddles:${SECRET},review!ro:${SECRET}a,ci@kypp|brief!ro:${SECRET}b`);
-  assert.deepEqual(m.get(SECRET), { name: "huddles" });
-  assert.deepEqual(m.get(`${SECRET}a`), { name: "review", readOnly: true });
-  assert.deepEqual(m.get(`${SECRET}b`), { name: "ci", projects: ["kypp", "brief"], readOnly: true });
+  const [h, r, c] = ["a", "b", "c"].map((x) => x.repeat(64));
+  const m = tokenDigests(`huddles:${h},review!ro:${r},ci@kypp|brief!ro:${c}`);
+  assert.deepEqual(m.get(h), { name: "huddles" });
+  assert.deepEqual(m.get(r), { name: "review", readOnly: true });
+  assert.deepEqual(m.get(c), { name: "ci", projects: ["kypp", "brief"], readOnly: true });
 });
 
 test("a read-only token reads memory but can't see or call claim and correct", async () => {

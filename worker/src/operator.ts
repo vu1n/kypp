@@ -1,5 +1,5 @@
 // operator.ts — POST /v1/operator: the operator's `kypp` CLI against the hosted store (KYPP_URL).
-// One bearer secret, KYPP_OPERATOR_TOKEN, apart from OAuth grants, KYPP_API_TOKENS and the S1 tokens.
+// One bearer secret, KYPP_OPERATOR_TOKEN, apart from OAuth grants, KYPP_API_TOKEN_DIGESTS and the S1 tokens.
 // kypp correct/verify write human and verified only here; unset token = 404, never on /mcp, every write in defrag_log.
 import { type Caller, type ToolCtx, callTool } from "./mcp.ts";
 import { DEFAULT_POLICY, HUMAN_CORRECTION_CONFIDENCE, type Policy, type Scope, resolveOrigin } from "./memory.ts";

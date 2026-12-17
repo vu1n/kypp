@@ -63,7 +63,7 @@ a remote MCP server with OAuth. Local kypp is unchanged; this is the optional ho
   (`https://token.actions.githubusercontent.com`), `aud` (exactly `KYPP_PUBLIC_URL` with no trailing
   slash), `exp`/`nbf` (60 s skew) and that `repository_owner` is listed in `KYPP_OIDC_OWNERS`
   (comma list; unset or empty refuses every OIDC token). Callers outside Actions can still present
-  a static token from `KYPP_S1_TOKENS`. Anything else is 401; no `AI` binding means 503. A model
+  a static token listed by digest in `KYPP_S1_TOKEN_DIGESTS`. Anything else is 401; no `AI` binding means 503. A model
   failure logs the caller (repository and workflow, or the static token's name), never the token.
   It is a pure proxy and never touches the claims store.
 - **Sessions:** each MCP session gets an id at `initialize`; claims are stamped with it and usage is
@@ -72,7 +72,7 @@ a remote MCP server with OAuth. Local kypp is unchanged; this is the optional ho
   operator's `kypp correct` (an authenticated `POST /sync` of reviewed content would be the
   other path; not built yet).
 - **Rooms**: a chat room is its own principal with a private lane, shared
-  by every bot the integration seats there. An integration whose `KYPP_API_TOKENS` name is listed in
+  by every bot the integration seats there. An integration whose `KYPP_API_TOKEN_DIGESTS` name is listed in
   `KYPP_ROOM_ISSUERS` seats a bot with `POST /rooms {"id": "<room>", "member": "<bot>", "links":
   ["<registered project>", ...]}` (Bearer: its API token) and gets that member's `kypr_` token once;
   kypp keeps only its digest; with `"expires_at"` (UTC ISO) the token stops working after that time.
@@ -117,21 +117,24 @@ keeps variables set outside `wrangler.jsonc` (`keep_vars`), so they survive rede
 
 - `KYPP_OIDC_OWNERS` (variable, e.g. `vu1n`): GitHub owners whose Actions may call `/v1/systemone`.
   Unset refuses every OIDC token.
-- `KYPP_API_TOKENS` (secret, `huddles:<long random token>`): static tokens for headless clients,
-  comma-separated `name:token` pairs. The name is the token's user. Pin a token to projects with
-  `name@projA|projB:token`: it then reads and writes only those registered projects (exact names),
+- `KYPP_API_TOKEN_DIGESTS` (variable, `huddles:<sha256 hex of a long random token>`): static tokens
+  for headless clients, comma-separated `name:<digest>` pairs. Each lists the SHA-256 (lowercase hex)
+  of a token, never the token, so the list is not a secret and kypp never holds a client's credential:
+  the token lives only with its client (`printf %s "$TOKEN" | sha256sum`). An entry whose value isn't a
+  64-hex digest is ignored, so a pasted plaintext token never works. The name is the token's user. Pin a token to projects with
+  `name@projA|projB:<digest>`: it then reads and writes only those registered projects (exact names),
   picked by the `X-Kypp-Project` header or the `project` argument, or the only one when it has one.
   A name outside the pin is refused and the project list is never shown; its claims must name a
   project, defrag never files them outside the pin, and as a room issuer it links rooms only inside
-  it. `name@:token` pins to nothing. A token without `@` keeps full access, like an OAuth sign-in.
-  End the name in `!ro` (`review!ro:token`, `ci@kypp!ro:token`) for a read-only token: it gets
+  it. `name@:<digest>` pins to nothing. A token without `@` keeps full access, like an OAuth sign-in.
+  End the name in `!ro` (`review!ro:<digest>`, `ci@kypp!ro:<digest>`) for a read-only token: it gets
   `briefing`, `recall` and `expand`; `claim` and `correct` are hidden and refused, and it can't
   register rooms.
-- `KYPP_ROOM_ISSUERS` (variable, e.g. `huddles`): `KYPP_API_TOKENS` names that may register chat
+- `KYPP_ROOM_ISSUERS` (variable, e.g. `huddles`): `KYPP_API_TOKEN_DIGESTS` names that may register chat
   rooms (see Rooms). Unset refuses every registration. Removing a name pauses its bots' seats; each
-  seat is tied to the secret that made it, so to cut those bots off for good, give the name a new
-  secret (old seats stay out even if the name comes back).
-- `KYPP_S1_TOKENS` (secret, `name:<long random token>`): `/v1/systemone` callers outside Actions.
+  seat is tied to the token that made it, so to cut those bots off for good, give the name a new
+  token (old seats stay out even if the name comes back).
+- `KYPP_S1_TOKEN_DIGESTS` (variable, `name:<sha256 hex>`, as above): `/v1/systemone` callers outside Actions.
 - `KYPP_OPERATOR_TOKEN` (secret, a long random token): the operator's `kypp` CLI on `POST /v1/operator`.
   It is the only credential that writes human authority (`kypp correct`), verify commands and
   verified results (`kypp verify`) here. Unset, the route answers 404. It never works on `/mcp`.
@@ -160,7 +163,11 @@ and KV ids, custom domain, `workers_dev: false` and vars are committed there, an
 the template the button copies. Deploy it with `npm run deploy:production` (migrations, then
 `wrangler deploy --env production`). It deploys on release, not on every push: a `v*` tag runs
 `.github/workflows/release.yml`, which runs both test suites on the tag and then `npm run
-deploy:production` with a Cloudflare key from tumbler. The job's GitHub OIDC token is its caller (token
+deploy:production` under tumbler (project kypp). The Worker's secrets come from tumbler too:
+`deploy-production.mjs` lists them (`KYPP_OWNER_SECRET`, `CONSENT_SECRET`), refuses to deploy when
+tumbler lacks one, binds each, and deletes any other secret on the Worker, so one set by hand with
+`wrangler secret put` or the dashboard is gone after the next release. Static tokens are digests in
+the committed vars (`KYPP_API_TOKEN_DIGESTS`), so a client's token lives only in its own tumbler project. The job's GitHub OIDC token is its caller (token
 row `kypp-release`, bound to `repo:vu1n/kypp:ref:refs/tags/v*`), so no Cloudflare token lives in GitHub.
 `deploy:production` refuses anything but a clean v* checkout, and under Workers Builds (still connected,
 building main) it skips. Roll back by tagging a revert. A deploy without
@@ -174,7 +181,7 @@ building main) it skips. Roll back by tagging a revert. A deploy without
   header is pinned per repo. One Worker holds every repo's memory; a call with no known project
   reads only user and global claims, and its claims land unsorted (see Placement).
 - **Claude (projects and chat):** Settings → Connectors → Add custom connector → `https://<worker>/mcp`.
-- **Headless:** `Authorization: Bearer <token from KYPP_API_TOKENS>`.
+- **Headless:** `Authorization: Bearer <a token whose digest is in KYPP_API_TOKEN_DIGESTS>`.
 - **Keycard-issued agents:** `Authorization: Bearer <access token from the Keycard zone for <worker>/mcp>`.
 - **Chat-room bots (Huddles):** register the room (see Rooms) and give the bot its `kypr_` token as
   `Authorization: Bearer`.

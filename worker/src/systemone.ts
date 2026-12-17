@@ -9,7 +9,7 @@ const json = (body: unknown, status = 200) =>
 const fail = (status: number, error: string) => json({ error }, status);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
-// `authenticate` maps a bearer (a GitHub Actions OIDC token or a KYPP_S1_TOKENS token) to a label
+// `authenticate` maps a bearer (a GitHub Actions OIDC token or a KYPP_S1_TOKEN_DIGESTS token) to a label
 // naming the caller, or null; OAuth tokens are not accepted here. The label never holds the token.
 export async function handleSystemOne(request: Request, ai: Ai | undefined,
   authenticate: (token: string) => Promise<string | null>): Promise<Response> {
