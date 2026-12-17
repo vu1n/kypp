@@ -1,4 +1,4 @@
-// Pinned static tokens (KYPP_API_TOKENS "name@projA|projB:token"): such a token reads and writes only
+// Pinned static tokens (KYPP_API_TOKEN_DIGESTS "name@projA|projB:<digest>"): such a token reads and writes only
 // its pinned projects, by header or argument; anything outside is refused and no project list leaks.
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -8,7 +8,7 @@ import { DEFAULT_POLICY } from "../src/memory.ts";
 import { handleRooms } from "../src/rooms.ts";
 import { type S1Client } from "../src/s1.ts";
 import { D1Store } from "../src/store.ts";
-import { apiTokens, tokenPins } from "../src/tokens.ts";
+import { tokenDigests, tokenPins } from "../src/tokens.ts";
 import { memoryD1 } from "./d1.ts";
 
 const TS = "2026-10-16T00:00:00Z";
@@ -43,12 +43,13 @@ const filer = (project: string): S1Client => ({
 });
 
 test("the token format keeps plain pairs and adds an optional pin", () => {
-  const m = apiTokens(`huddles:${SECRET}, ci@kypp|brief:${SECRET}y ,none@:${SECRET}z,short:abc`);
-  assert.deepEqual(m.get(SECRET), { name: "huddles" });
-  assert.deepEqual(m.get(`${SECRET}y`), { name: "ci", projects: ["kypp", "brief"] });
-  assert.deepEqual(m.get(`${SECRET}z`), { name: "none", projects: [] }, "an empty pin allows nothing");
-  assert.equal(m.size, 3);
-  assert.deepEqual([...tokenPins(`huddles:${SECRET},ci@kypp|brief:${SECRET}y,ci@kypp:${SECRET}w`)], [["ci", ["kypp"]]]);
+  const [a, b, c, w] = ["a", "b", "c", "d"].map((x) => x.repeat(64));
+  const m = tokenDigests(`huddles:${a}, ci@kypp|brief:${b} ,none@:${c},short:abc,plain:${SECRET}`);
+  assert.deepEqual(m.get(a), { name: "huddles" });
+  assert.deepEqual(m.get(b), { name: "ci", projects: ["kypp", "brief"] });
+  assert.deepEqual(m.get(c), { name: "none", projects: [] }, "an empty pin allows nothing");
+  assert.equal(m.size, 3, "a value that isn't a SHA-256 digest, such as a plaintext token, is refused");
+  assert.deepEqual([...tokenPins(`huddles:${a},ci@kypp|brief:${b},ci@kypp:${w}`)], [["ci", ["kypp"]]]);
 });
 
 test("a pinned token can't read or claim another project by argument or header", async () => {
@@ -140,4 +141,14 @@ test("a pinned room issuer links rooms only inside its pin", async () => {
   assert.equal(refused.status, 403);
   assert.doesNotMatch(JSON.stringify(await refused.json()), /brief/);
   assert.equal((await post(["kypp"])).status, 201);
+});
+
+test("every committed static token entry is a digest, and every room issuer has one", async () => {
+  const config = await import("node:fs").then((fs) => fs.readFileSync(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+  const value = (name: string) => [...config.matchAll(new RegExp(`"${name}":\\s*"([^"]*)"`, "g"))].map((m) => m[1]);
+  for (const list of value("KYPP_API_TOKEN_DIGESTS")) {
+    assert.equal(tokenDigests(list).size, list.split(",").length, `an entry of ${list} isn't name:<sha256 hex>`);
+    const names = new Set([...tokenDigests(list).values()].map((t) => t.name));
+    for (const issuer of value("KYPP_ROOM_ISSUERS").flatMap((l) => l.split(",").map((n) => n.trim()))) assert.ok(names.has(issuer), issuer);
+  }
 });

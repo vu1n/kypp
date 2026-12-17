@@ -33,7 +33,7 @@ defrag pass (`worker/src/defrag.ts`: judge late claims, draft corrections for di
 (`worker/src/rewrite.ts`), file unsorted claims, then consolidate). It adds a `user` scope (the signed-in person, every repo) beside `project` and
 `global`, and an optional System One write gate (`worker/src/s1.ts`, TypeSafe JS SDK).
 `worker/src/systemone.ts` serves the same Clef model to other tools at `POST /v1/systemone` in the
-TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and static `KYPP_S1_TOKENS`.
+TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and static tokens listed by digest in `KYPP_S1_TOKEN_DIGESTS`.
 
 ## Gotchas
 - Every shown `claim_usages` row keeps where its claim sat: `metadata` `{position, section, rank}`,
@@ -77,6 +77,9 @@ TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and 
   targets the template and turns workers.dev back on.
 - kypp.vu1n.dev deploys only from `release.yml` on a `v*` tag whose tests passed. `deploy:production`
   skips under Workers Builds (`WORKERS_CI`), which still builds main, so a push to main deploys nothing.
+- `deploy-production.mjs`'s `SECRETS` is the Worker's whole secret set: the release binds each from
+  tumbler (project kypp) over stdin and deletes every other secret on the Worker. A new secret goes in
+  that list and in tumbler, or the next release deletes it.
 - The OAuth resource id is exactly `<KYPP_PUBLIC_URL>/mcp`. A path or query suffix on the MCP URL
   breaks token audience checks, so the project travels as a tool argument or the
   `X-Kypp-Project` header.
@@ -114,7 +117,10 @@ TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and 
   (process and preferences), in every repo. A process lesson is often learned once per repo, so
   waiting for acceptance hid it. The echo guard covers user scope too: re-claiming a lesson the
   briefing showed doesn't count toward accepting it.
-- A `KYPP_API_TOKENS` entry `name@projA|projB:token` pins that token (`Caller.projects`). `callTool`
+- Static token lists (`KYPP_API_TOKEN_DIGESTS`, `KYPP_S1_TOKEN_DIGESTS`) hold SHA-256 digests,
+  never tokens (`tokenDigests`), and a room seat's issuer credential is that same digest, so a
+  rotated client token orphans the seats it made until the client seats them again.
+- A `KYPP_API_TOKEN_DIGESTS` entry `name@projA|projB:<digest>` pins that token (`Caller.projects`). `callTool`
   sends pinned callers to `pinnedTool`, which never shows the project list; defrag finds a pinned
   token's claims by `user = agent = name` (`tokenPins`). A new read path, write path or filer must
   honour the pin too, or the token reaches every registered project.
@@ -143,7 +149,7 @@ TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and 
   read of other sessions' candidates must apply it too, or control text written during a gate
   outage reaches other agents before `judgeLate` sees it.
 - `/v1/systemone` is routed in `index.ts` before the OAuth provider, so it checks the bearer
-  itself: a GitHub Actions OIDC token, else a `KYPP_S1_TOKENS` token (never `KYPP_API_TOKENS`, so a
+  itself: a GitHub Actions OIDC token, else a `KYPP_S1_TOKEN_DIGESTS` token (never `KYPP_API_TOKEN_DIGESTS`, so a
   CI caller can't reach memory). The OIDC `aud` must equal `KYPP_PUBLIC_URL` with trailing slashes
   stripped, byte for byte. A caller that requests the token with its `TYPESAFE_BASE_URL` as the audience
   gets a 401 when that URL has a path or a different host. An empty `KYPP_OIDC_OWNERS` refuses all OIDC

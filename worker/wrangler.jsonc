@@ -50,6 +50,9 @@
       "vars": {
         "KYPP_PUBLIC_URL": "https://kypp.vu1n.dev",
         "KYPP_OIDC_OWNERS": "vu1n",
+        // huddles-up's KYPP_API_TOKEN (tumbler project huddles-up), by SHA-256: the token itself lives
+        // only there. Rotate by putting a new token in tumbler and its digest here, in one release.
+        "KYPP_API_TOKEN_DIGESTS": "huddles-up:c153077fa003b73f8158b554243470acdeccfde50a31ecc485da1d67cf792ebb",
         "KYPP_ROOM_ISSUERS": "huddles-up",
         "KYPP_RECUR_GAP_MINUTES": "60",
         "KYPP_CORRECT": "off"
@@ -61,11 +64,13 @@
       ]
     }
   }
-  // Secrets (wrangler secret put): KYPP_OWNER_SECRET (sign-in passphrase), CONSENT_SECRET (32+ chars),
-  // KYPP_API_TOKENS (optional "name:token,name:token" for headless clients such as huddles; the
-  // name is the token's user, so "owner:<token>" shares your own user scope; "name@projA|projB:token"
-  // pins a token to those projects, see README), KYPP_S1_TOKENS
-  // (optional "name:token,..." for /v1/systemone callers outside GitHub Actions; never accepted on /mcp).
+  // Secrets: KYPP_OWNER_SECRET (sign-in passphrase), CONSENT_SECRET (32+ chars). kypp.vu1n.dev's come
+  // from tumbler at release (deploy-production.mjs); a template install sets them with `wrangler secret put`.
+  // KYPP_API_TOKEN_DIGESTS (optional "name:<sha256 hex>,..." for headless clients such as huddles: the
+  // SHA-256 of each token, never the token, so it can be a plain var; the name is the token's user, so
+  // "owner:<digest>" shares your own user scope; "name@projA|projB:<digest>" pins a token to those
+  // projects, see README), KYPP_S1_TOKEN_DIGESTS (optional, same form, for /v1/systemone callers
+  // outside GitHub Actions; never accepted on /mcp).
   // System One gate: Clef on the AI binding by default. A TYPESAFE_API_KEY secret (plus optional
   // TYPESAFE_BASE_URL / TYPESAFE_DEFAULT_MODEL vars) routes it to TypeSafe instead. KYPP_S1=off disables it;
   // KYPP_RERANK=off keeps the write gate but leaves recall in keyword order (no per-recall model calls).
