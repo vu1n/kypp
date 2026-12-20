@@ -52,20 +52,25 @@ jobs:
       run:
         working-directory: worker
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - name: skip a superseded commit
         id: fresh
-        env:
-          GH_TOKEN: ${{ github.token }}
+        working-directory: ${{ github.workspace }}
         run: |
-          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
-          if [ "$head" = "$GITHUB_SHA" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --quiet origin main
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main \
+            && [ -z "$(git diff --name-only "$GITHUB_SHA..origin/main" -- worker .github/workflows/worker.yml)" ]; then
             echo "current=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice::Not deploying $GITHUB_SHA: main is now at $head, whose own run deploys it."
+            echo "::notice::Not deploying $GITHUB_SHA: origin/main has a newer worker change, whose own run deploys it."
             echo "current=false" >> "$GITHUB_OUTPUT"
           fi
-      - uses: actions/checkout@v4
-        if: steps.fresh.outputs.current == 'true'
       - uses: actions/setup-node@v4
         if: steps.fresh.outputs.current == 'true'
         with:
