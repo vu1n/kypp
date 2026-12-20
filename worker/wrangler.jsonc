@@ -64,8 +64,9 @@
       ]
     }
   }
-  // Secrets: KYPP_OWNER_SECRET (sign-in passphrase), CONSENT_SECRET (32+ chars). kypp.vu1n.dev's come
-  // from tumbler at release (deploy-production.mjs); a template install sets them with `wrangler secret put`.
+  // Secrets: KYPP_OWNER_SECRET (sign-in passphrase), CONSENT_SECRET (32+ chars), KYPP_OPERATOR_TOKEN
+  // (operator CLI on /v1/operator). kypp.vu1n.dev's come from tumbler at release
+  // (deploy-production.mjs); a template install sets them with `wrangler secret put`.
   // KYPP_API_TOKEN_DIGESTS (optional "name:<sha256 hex>,..." for headless clients such as huddles: the
   // SHA-256 of each token, never the token, so it can be a plain var; the name is the token's user, so
   // "owner:<digest>" shares your own user scope; "name@projA|projB:<digest>" pins a token to those
