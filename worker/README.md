@@ -161,16 +161,14 @@ npm run deploy                               # applies migrations, then deploys;
 The owner's install (`kypp.vu1n.dev`) is the `production` environment in `wrangler.jsonc`: its D1
 and KV ids, custom domain, `workers_dev: false` and vars are committed there, and the top level stays
 the template the button copies. Deploy it with `npm run deploy:production` (migrations, then
-`wrangler deploy --env production`). It deploys on release, not on every push: a `v*` tag runs
-`.github/workflows/release.yml`, which runs both test suites on the tag and then `npm run
-deploy:production` under tumbler (project kypp). The Worker's secrets come from tumbler too:
-`deploy-production.mjs` lists them (`KYPP_OWNER_SECRET`, `CONSENT_SECRET`, `KYPP_OPERATOR_TOKEN`), refuses to deploy when
-tumbler lacks one, binds each, and deletes any other secret on the Worker, so one set by hand with
-`wrangler secret put` or the dashboard is gone after the next release. Static tokens are digests in
-the committed vars (`KYPP_API_TOKEN_DIGESTS`), so a client's token lives only in its own tumbler project. The job's GitHub OIDC token is its caller (token
-row `kypp-release`, bound to `repo:vu1n/kypp:ref:refs/tags/v*`), so no Cloudflare token lives in GitHub.
-`deploy:production` refuses anything but a clean v* checkout, and under Workers Builds (still connected,
-building main) it skips. Roll back by tagging a revert. A deploy without
+`wrangler deploy --env production`). A push to `main` touching `worker/` runs `.github/workflows/worker.yml`,
+which runs the test suite and then `npm run deploy:production` under tumbler (project kypp). The
+Worker's secrets come from tumbler too: `deploy-production.mjs` lists them (`KYPP_OWNER_SECRET`,
+`CONSENT_SECRET`, `KYPP_OPERATOR_TOKEN`), refuses to deploy when tumbler lacks one, and binds each
+without deleting unlisted secrets. Static tokens are digests in the committed vars
+(`KYPP_API_TOKEN_DIGESTS`). The job's GitHub OIDC token is its caller (token row `kypp-deploy`,
+bound to `repo:vu1n/kypp:ref:refs/heads/main`), so no Cloudflare token lives in GitHub.
+`deploy:production` refuses a dirty checkout, and under Workers Builds it skips. A deploy without
 `--env production` targets the template and would turn workers.dev back on, so don't run plain
 `wrangler deploy` against this install. For your own install, add your own env block the same way.
 
