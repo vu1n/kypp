@@ -164,7 +164,7 @@ the template the button copies. Deploy it with `npm run deploy:production` (migr
 `wrangler deploy --env production`). It deploys on release, not on every push: a `v*` tag runs
 `.github/workflows/release.yml`, which runs both test suites on the tag and then `npm run
 deploy:production` under tumbler (project kypp). The Worker's secrets come from tumbler too:
-`deploy-production.mjs` lists them (`KYPP_OWNER_SECRET`, `CONSENT_SECRET`), refuses to deploy when
+`deploy-production.mjs` lists them (`KYPP_OWNER_SECRET`, `CONSENT_SECRET`, `KYPP_OPERATOR_TOKEN`), refuses to deploy when
 tumbler lacks one, binds each, and deletes any other secret on the Worker, so one set by hand with
 `wrangler secret put` or the dashboard is gone after the next release. Static tokens are digests in
 the committed vars (`KYPP_API_TOKEN_DIGESTS`), so a client's token lives only in its own tumbler project. The job's GitHub OIDC token is its caller (token
