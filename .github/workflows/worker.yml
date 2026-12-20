@@ -6,6 +6,7 @@ on:
     branches: [main]
     paths: ["worker/**", ".github/workflows/worker.yml"]
   workflow_call:
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
@@ -37,3 +38,46 @@ jobs:
           npm run dev:local -- --test-scheduled --port 8787 > /tmp/wrangler.log 2>&1 &
           for i in $(seq 1 60); do curl -sf localhost:8787/ >/dev/null && break; sleep 1; done
           node test/smoke.mjs || { cat /tmp/wrangler.log; exit 1; }
+  deploy:
+    needs: [test]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write  # the job's OIDC token is its tumbler caller (token row kypp-deploy)
+    defaults:
+      run:
+        working-directory: worker
+    steps:
+      - name: skip a superseded commit
+        id: fresh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)
+          if [ "$head" = "$GITHUB_SHA" ] || [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Not deploying $GITHUB_SHA: main is now at $head, whose own run deploys it."
+            echo "current=false" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@v4
+        if: steps.fresh.outputs.current == 'true'
+      - uses: actions/setup-node@v4
+        if: steps.fresh.outputs.current == 'true'
+        with:
+          node-version: "22.21"
+      - if: steps.fresh.outputs.current == 'true'
+        run: npm ci
+      - name: deploy kypp.vu1n.dev
+        if: steps.fresh.outputs.current == 'true'
+        env:
+          TUMBLER_URL: https://tumbler.vu1n.dev
+        run: |
+          curl -fsSL "$TUMBLER_URL/cli" -o "$RUNNER_TEMP/tumbler" && chmod +x "$RUNNER_TEMP/tumbler"
+          export TUMBLER_TOKEN=$(curl -fsS -H "Authorization: bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$TUMBLER_URL" | jq -r .value)
+          "$RUNNER_TEMP/tumbler" run -p kypp --scope workers:write -k "$(node deploy-production.mjs --keys)" -- npm run deploy:production

@@ -6,7 +6,7 @@ import { SECRETS, secretBulkPayload } from "../deploy-production.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../deploy-production.mjs", import.meta.url));
 
-test("deploy-production requests KYPP_OPERATOR_TOKEN alongside the other Worker secrets", () => {
+test("deploy-production requests all managed Worker secrets alongside Cloudflare credentials", () => {
   assert.ok(SECRETS.includes("KYPP_OPERATOR_TOKEN"));
   const keys = execFileSync(process.execPath, [SCRIPT, "--keys"], { encoding: "utf8" }).trim().split(",");
   assert.deepEqual(keys, [
@@ -18,29 +18,22 @@ test("deploy-production requests KYPP_OPERATOR_TOKEN alongside the other Worker 
   ]);
 });
 
-test("secretBulkPayload keeps KYPP_OPERATOR_TOKEN and deletes only unmanaged secrets", () => {
-  const env = {
+test("secretBulkPayload binds managed secrets without emitting null deletions", () => {
+  const bulk = secretBulkPayload({
     KYPP_OWNER_SECRET: "owner-secret",
     CONSENT_SECRET: "consent-secret",
     KYPP_OPERATOR_TOKEN: "operator-token",
-  };
-  const live = [
-    { name: "CONSENT_SECRET" },
-    { name: "KYPP_OWNER_SECRET" },
-    { name: "KYPP_OPERATOR_TOKEN" },
-    { name: "KYPP_API_TOKENS" },
-  ];
-  const { bulk, stray } = secretBulkPayload(env, live);
-  assert.deepEqual(stray, ["KYPP_API_TOKENS"]);
+    UNRELATED_ENV: "ignored",
+  });
   assert.deepEqual(bulk, {
     KYPP_OWNER_SECRET: "owner-secret",
     CONSENT_SECRET: "consent-secret",
     KYPP_OPERATOR_TOKEN: "operator-token",
-    KYPP_API_TOKENS: null,
   });
+  assert.ok(Object.values(bulk).every((v) => v !== null));
 });
 
-test("deploy-production refuses to deploy when KYPP_OPERATOR_TOKEN is missing", () => {
+test("deploy-production refuses to deploy when a managed secret is missing", () => {
   const result = spawnSync(process.execPath, [SCRIPT], {
     encoding: "utf8",
     env: {

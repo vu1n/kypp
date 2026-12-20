@@ -76,11 +76,10 @@ TypeSafe API's shape, for GitHub Actions OIDC tokens (`worker/src/oidc.ts`) and 
   `env.production`, which repeats every binding and var because envs don't inherit them. Change one,
   change both. Deploy the install only with `npm run deploy:production`: a plain `wrangler deploy`
   targets the template and turns workers.dev back on.
-- kypp.vu1n.dev deploys only from `release.yml` on a `v*` tag whose tests passed. `deploy:production`
-  skips under Workers Builds (`WORKERS_CI`), which still builds main, so a push to main deploys nothing.
-- `deploy-production.mjs`'s `SECRETS` is the Worker's whole secret set: the release binds each from
-  tumbler (project kypp) over stdin and deletes every other secret on the Worker. A new secret goes in
-  that list and in tumbler, or the next release deletes it.
+- kypp.vu1n.dev deploys from `worker.yml` on push to `main` once the worker test suite passes.
+  `deploy:production` skips under Workers Builds (`WORKERS_CI`), which runs without tumbler.
+- `deploy-production.mjs`'s `SECRETS` are bound from tumbler (project kypp) over stdin on every
+  deploy; unlisted Worker secrets are left untouched rather than deleted.
 - The OAuth resource id is exactly `<KYPP_PUBLIC_URL>/mcp`. A path or query suffix on the MCP URL
   breaks token audience checks, so the project travels as a tool argument or the
   `X-Kypp-Project` header.
